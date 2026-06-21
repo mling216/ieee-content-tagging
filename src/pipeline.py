@@ -20,14 +20,14 @@ from tqdm import tqdm
 import sys
 
 from .embedding import EmbeddingEngine
-from .llm_refiner import LLMRefiner
+from .claude_refiner import ClaudeRefiner
 
 
 class ClassificationPipeline:
     """Main pipeline for paper classification."""
     
     def __init__(self, taxonomy_csv: Path, papers_dir: Path, output_csv: Path, 
-                 use_llm: bool = True, top_k_initial: int = 50, top_k_final: int = 10):
+                 use_llm: bool = True, top_k_initial: int = 50, top_k_final: int = 5):
         """
         Initialize the pipeline.
         
@@ -50,18 +50,18 @@ class ClassificationPipeline:
         print("Initializing embedding engine...")
         self.embedding_engine = EmbeddingEngine(self.taxonomy_csv)
         
-        # Initialize LLM refiner if needed
+        # Initialize Claude refiner if needed
         if self.use_llm:
-            print("Initializing LLM refiner...")
+            print("Initializing Claude refiner...")
             try:
-                self.llm_refiner = LLMRefiner()
+                self.claude_refiner = ClaudeRefiner()
             except ValueError as e:
                 print(f"Warning: {e}")
                 print("Falling back to similarity-only classification")
                 self.use_llm = False
-                self.llm_refiner = None
+                self.claude_refiner = None
         else:
-            self.llm_refiner = None
+            self.claude_refiner = None
     
     def load_papers(self) -> Dict[str, str]:
         """
@@ -108,15 +108,14 @@ class ClassificationPipeline:
             result['status'] = f'error: {str(e)}'
             return result
         
-        # Step 2: Refine to top 10 with LLM if enabled
-        if self.use_llm and self.llm_refiner:
+        # Step 2: Refine to top 5 with Claude if enabled
+        if self.use_llm and self.claude_refiner:
             try:
-                top_10 = self.llm_refiner.refine_classification(paper_text, top_50)
+                top_5 = self.claude_refiner.refine_classification(paper_text, top_50)
             except Exception as e:
-                print(f"\nWarning: LLM refinement failed for {paper_id}: {e}")
+                print(f"\nWarning: Claude refinement failed for {paper_id}: {e}")
                 print("Falling back to similarity-based ranking")
-                # Use top 10 from similarity score
-                top_10 = [
+                top_5 = [
                     {
                         'topic': topic,
                         'relevance_score': float(sim),
@@ -125,8 +124,8 @@ class ClassificationPipeline:
                     for topic, sim, _ in top_50[:self.top_k_final]
                 ]
         else:
-            # Use top 10 from similarity score
-            top_10 = [
+            # Use top N from similarity score
+            top_5 = [
                 {
                     'topic': topic,
                     'relevance_score': float(sim),
@@ -136,7 +135,7 @@ class ClassificationPipeline:
             ]
         
         # Add results
-        result['classifications'] = top_10
+        result['classifications'] = top_5
         
         return result
     

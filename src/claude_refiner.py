@@ -1,14 +1,15 @@
 """
-LLM-based Refinement of Taxonomy Classification
+Claude-based Refinement of Taxonomy Classification
 
-This module uses Claude API to refine the initial similarity-based results
-by selecting the top 10 most relevant taxonomy terms and assigning relevance scores.
+This module uses the Anthropic Claude API to refine the initial similarity-based results
+by selecting the top 5 most relevant taxonomy terms and assigning relevance scores.
+Prompt caching is enabled to reduce cost across repeated runs.
 
 Usage:
-    from src.llm_refiner import LLMRefiner
+    from src.claude_refiner import ClaudeRefiner
     
-    refiner = LLMRefiner()
-    top_10 = refiner.refine_classification(paper_text, top_50_terms)
+    refiner = ClaudeRefiner()
+    top_5 = refiner.refine_classification(paper_text, top_50_terms)
 """
 
 import json
@@ -19,15 +20,15 @@ from dotenv import load_dotenv
 import os
 
 
-class LLMRefiner:
+class ClaudeRefiner:
     """Use Claude API to refine taxonomy classification."""
     
-    def __init__(self, model: str = 'claude-haiku-4.5', temperature: float = 0):
+    def __init__(self, model: str = 'claude-sonnet-4-6', temperature: float = 1.0):
         """
         Initialize the LLM refiner.
         
         Args:
-            model: Claude model to use
+            model: Claude model to use (default: claude-sonnet-4-6)
             temperature: Temperature for LLM response (0 for deterministic)
         """
         self.model = model
@@ -54,7 +55,7 @@ class LLMRefiner:
         max_tokens: int = 1000
     ) -> List[Dict[str, any]]:
         """
-        Use Claude to refine the top 50 terms to top 10 with relevance scores.
+        Use Claude to refine the top 50 terms to top 5 with relevance scores.
         
         Args:
             paper_text: The full text of the paper
@@ -73,25 +74,26 @@ class LLMRefiner:
         
         # Create the prompt
         system_prompt = """You are an expert in IEEE taxonomy and scientific paper classification.
-Your task is to analyze a paper and select the top 10 most relevant taxonomy terms from a provided list.
+Your task is to analyze a paper and select the top 5 most relevant taxonomy terms from a provided list.
 
 For each selected term, provide:
 1. The term name
 2. A relevance score from 0 to 1 (where 1 is perfectly relevant, 0 is not relevant)
 3. Brief reasoning for the score
 
-Consider the paper's content, research focus, methodology, and domains when selecting terms."""
+Consider the paper's content, research focus, methodology, and domains when selecting terms.
+Always respond with valid JSON only."""
         
-        user_prompt = f"""Please analyze the following paper and select the top 10 most relevant IEEE taxonomy terms from the list below.
+        user_prompt = f"""Analyze the following paper and select the top 5 most relevant IEEE taxonomy terms from the list below.
 
 PAPER TEXT:
-{paper_text[:2000]}  # Limit to first 2000 chars to keep token count reasonable
+{paper_text[:2000]}
 
 AVAILABLE TERMS (top 50 by similarity):
 {terms_list}
 
-Return your response as a JSON array with exactly 10 entries. Each entry should have:
-- "topic": the taxonomy term name
+Return a JSON array with exactly 5 entries. Each entry must have:
+- "topic": the exact taxonomy term name from the list above
 - "relevance_score": a number between 0 and 1
 - "reasoning": 1-2 sentences explaining the relevance
 
@@ -110,9 +112,24 @@ Format:
                 model=self.model,
                 max_tokens=max_tokens,
                 temperature=self.temperature,
-                system=system_prompt,
+                system=[
+                    {
+                        "type": "text",
+                        "text": system_prompt,
+                        "cache_control": {"type": "ephemeral"}
+                    }
+                ],
                 messages=[
-                    {"role": "user", "content": user_prompt}
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": user_prompt,
+                                "cache_control": {"type": "ephemeral"}
+                            }
+                        ]
+                    }
                 ]
             )
             
@@ -190,8 +207,8 @@ if __name__ == '__main__':
     print("Initializing embedding engine...")
     embedding_engine = EmbeddingEngine(taxonomy_csv)
     
-    print("Initializing LLM refiner...")
-    refiner = LLMRefiner()
+    print("Initializing Claude refiner...")
+    refiner = ClaudeRefiner()
     
     # Example: process paper01
     paper01_path = project_root / 'papers' / 'paper01.txt'
@@ -204,14 +221,14 @@ if __name__ == '__main__':
     top_50 = embedding_engine.find_top_similar(paper_text, top_k=50)
     
     print("\n" + "="*80)
-    print("Refining to top 10 with LLM...")
+    print("Refining to top 5 with Claude...")
     print("="*80)
-    top_10 = refiner.refine_classification(paper_text, top_50)
+    top_5 = refiner.refine_classification(paper_text, top_50)
     
     print("\n" + "="*80)
-    print("Top 10 Most Relevant Taxonomy Terms:")
+    print("Top 5 Most Relevant Taxonomy Terms:")
     print("="*80)
-    for i, item in enumerate(top_10, 1):
+    for i, item in enumerate(top_5, 1):
         print(f"\n{i}. {item['topic']}")
         print(f"   Relevance Score: {item['relevance_score']:.2f}")
         if 'reasoning' in item:
